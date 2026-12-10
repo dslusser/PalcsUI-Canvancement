@@ -7,7 +7,7 @@
 // @match         https://*.instructure.com/courses/*/quizzes/*/history?*
 // @match         https://*.instructure.com/*
 // @noframes
-// @version       5.5.5
+// @version       5.6.0
 // @grant         none
 // @updateURL     https://github.com/dslusser/PalcsUI-Canvancement/raw/master/install/palcs-ui-standalone.user.js
 // @downloadURL   https://github.com/dslusser/PalcsUI-Canvancement/raw/master/install/palcs-ui-standalone.user.js
@@ -33,6 +33,7 @@
     'addSgStudentNameGreeting' : true,
     'awardFullPointsAndNext' : true,
     'addRubricAwardFullPoints' : true,
+    'addRubricAwardFullPointsAndNext' : true,
     'adjustBrowserThemeColor' : true,
     'addSpecialGlobalNavLinks' : true,
     'addWhatIfScoresButton' : true,
@@ -59,6 +60,7 @@
   // addSgStudentNameGreeting also adds [[StudentName]] and [[LessonName]] short codes to the SpeedGrader
   // awardFullPointsAndNext adds a button to SpeedGrader to award full points, submit comments, and move to the next student
   // addRubricAwardFullPoints adds an Award Full Points button beside the rubric Instructor Score that selects the top rating for every criterion
+  // addRubricAwardFullPointsAndNext adds an arrow beside that button that awards full points, then saves the rubric and comments and advances (same as the Submit Assessment arrow)
   // adjustBrowserThemeColor updates Safari 15+ (and Chrome Android App) theming
   // addSpecialGlobalNavLinks adds announcements, modules, users, and grades links to each Courses global nav item
   // addWhatIfScoresButton adds a What If Scores button to the Student Grades Page
@@ -173,6 +175,7 @@
         'addSgStudentNameGreeting' : true,
         'awardFullPointsAndNext' : true,
         'addRubricAwardFullPoints' : true,
+        'addRubricAwardFullPointsAndNext' : true,
         'adjustBrowserThemeColor' : true,
         'addSpecialGlobalNavLinks' : true,
         'addWhatIfScoresButton' : true,
@@ -3403,6 +3406,57 @@ function stopCanvasFromRenamingLTI() {
       });
 
       wrapper.appendChild(btn);
+
+      // Award Full Points + advance arrow: awards full points, confirms
+      // every criterion registered, then runs the exact same routine as
+      // the arrow beside Submit Assessment (shortcodes, comment submit,
+      // rubric save, settle wait, next student, popup safety net).
+      if (typeof config.addRubricAwardFullPointsAndNext !== 'undefined' && config.addRubricAwardFullPointsAndNext &&
+          typeof config.nextAfterRubric !== 'undefined' && config.nextAfterRubric) {
+        var arrowBusy = false;
+        var arrow = advanceButton(function(e) {
+          e.preventDefault();
+          if (arrowBusy || btn.disabled) {
+            return;
+          }
+          arrowBusy = true;
+          btn.disabled = true;
+          btn.style.opacity = '0.6';
+          arrow.style.opacity = '0.6';
+          btn.textContent = 'Awarding\u2026';
+          function reset() {
+            // Harmless if React has already remounted the panel.
+            arrowBusy = false;
+            btn.disabled = false;
+            btn.style.opacity = '';
+            arrow.style.opacity = '';
+            btn.textContent = 'Award Full Points';
+          }
+          rubricAwardFullPoints()
+            .then(function(targets) {
+              return sgWaitForRubricScores(targets, 2000);
+            })
+            .then(function(confirmed) {
+              reset();
+              if (!confirmed) {
+                console.warn('PalcsUI: rubric scores did not all register; not saving or advancing.');
+                return;
+              }
+              rubricAdvanceWithComments();
+            })
+            .catch(function(error) {
+              reset();
+              console.error('PalcsUI: rubric Award Full Points and advance failed:', error);
+            });
+        }, {
+          'title' : 'Award full points, save rubric and comments, advance to next user'
+        });
+        // Match the 3rem Award Full Points button / Instructor Score badge.
+        arrow.style.height = '3rem';
+        arrow.style.minWidth = '3rem';
+        wrapper.appendChild(arrow);
+      }
+
       if (useWrapContainer) {
         wrapContainer.insertBefore(wrapper, rowItem.nextSibling);
       } else {
@@ -3418,8 +3472,9 @@ function stopCanvasFromRenamingLTI() {
   // criterion-score-{id}).
   async function rubricAwardFullPoints() {
     var container = sgRubricContainer();
+    var targets = {}; // criterionId -> points awarded (returned to the caller)
     if (!container) {
-      return;
+      return targets;
     }
 
     function pause(ms) {
@@ -3468,6 +3523,7 @@ function stopCanvasFromRenamingLTI() {
     // skipped, because clicking an already-selected rating can deselect it.
     for (var i = 0; i < order.length; i++) {
       var id = order[i];
+      targets[id] = best[id].points;
       if (alreadyAt(id, best[id].points)) {
         continue;
       }
@@ -3494,6 +3550,7 @@ function stopCanvasFromRenamingLTI() {
         continue;
       }
       var maxPoints = parseFloat(maxMatch[1]);
+      targets[criterionId] = maxPoints;
       if (alreadyAt(criterionId, maxPoints)) {
         continue;
       }
@@ -3504,6 +3561,36 @@ function stopCanvasFromRenamingLTI() {
       input.blur();
       await pause(60);
     }
+    return targets;
+  }
+
+  // Polls until every criterion's score input shows the points that
+  // rubricAwardFullPoints() selected, so the rubric isn't submitted before
+  // React has committed the last selection. Resolves true when confirmed,
+  // false on timeout.
+  function sgWaitForRubricScores(targets, timeoutMs) {
+    var ids = Object.keys(targets || {});
+    return new Promise(function(resolve) {
+      if (!ids.length) {
+        resolve(false);
+        return;
+      }
+      var start = Date.now();
+      (function check() {
+        var container = sgRubricContainer();
+        var ok = !!container && ids.every(function(id) {
+          var input = container.querySelector('input[data-testid="criterion-score-' + id + '"]');
+          return !!(input && input.value !== '' && parseFloat(input.value) === targets[id]);
+        });
+        if (ok) {
+          resolve(true);
+        } else if (Date.now() - start > (timeoutMs || 2000)) {
+          resolve(false);
+        } else {
+          setTimeout(check, 50);
+        }
+      })();
+    });
   }
 
 

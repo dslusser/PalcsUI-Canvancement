@@ -67,6 +67,14 @@ A separate space for release notes, both structured and unstructured.
     - Added a safety net: if the "not saved" dialog still appears right after an auto-advance, the script clicks "Save and continue" for you. This re-saves the same scores, so it's harmless
     - Added two helpers, rubricSettleThenNext() and sgAutoConfirmRubricUnsavedDialog(). Only the rubric advance path uses them; comment and grade-box advancing are unchanged
 
+- v5.6.0
+  - Added a → (award full points and advance) button beside the rubric Award Full Points button
+  - Awards full points on every criterion, waits until every criterion's score input confirms the top score (up to 2 seconds), then runs the same routine as the Submit Assessment → button: shortcode replacement, comment submit, rubric save, settle wait, advance to next student, and the "not saved" dialog safety net
+  - If the scores don't all register in time, it stops without saving or advancing and logs a console warning, so a half-scored rubric is never submitted
+  - Both buttons are disabled while it runs to prevent double-clicks
+  - rubricAwardFullPoints() now returns the scores it awarded, used by the new sgWaitForRubricScores() helper to confirm them before saving
+  - New config option: addRubricAwardFullPointsAndNext (also requires nextAfterRubric)
+
 ### [palcschool-rc-entry.user.js](https://github.com/dslusser/PalcsUI-Canvancement/raw/master/install/palcschool-rc-entry.user.js)
 - v3.1.0
   - Creating this script as an update to [palcschool-rce.user.js](https://github.com/dslusser/PalcsUI-Canvancement/raw/master/install/palcschool-rce.user.js) which will be deprecated in the future.
